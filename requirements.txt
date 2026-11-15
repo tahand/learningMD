@@ -1,0 +1,9 @@
+PySide6>=6.7            # GUI (includes QtWebEngine for the reading view)
+pymupdf>=1.24           # PDF text/image extraction
+pymupdf4llm>=0.0.17     # PDF -> Markdown with headings, lists, tables
+pypandoc_binary>=1.13   # bundles pandoc: DOCX/EPUB/ODT/RTF import, Word export
+markdown-it-py>=3.0     # Markdown rendering (CommonMark + tables)
+mdit-py-plugins>=0.4    # footnotes, task lists, definition lists
+mobi>=0.3.3             # MOBI / AZW3 unpacking
+Send2Trash>=1.8         # delete to the Recycle Bin
+pytest>=8               # tests (optional)
