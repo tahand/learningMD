@@ -192,3 +192,18 @@ def test_import_pdf_with_bookmarks(tmp_path):
     text = sec.read_text(encoding="utf-8")
     assert "Body line 7 of section 2.2." in text
     assert "Running Header" not in text
+
+
+def test_write_tree_keeps_paths_under_max_path(tmp_path):
+    # deep library folder + long chapter/section titles must not exceed MAX_PATH
+    doc_dir = tmp_path / ("D" * max(1, 150 - len(str(tmp_path))))
+    doc_dir.mkdir()
+    long_ch = "Chapter 10 Authentication and Security Management with MySQL 8.0 " * 2
+    long_sec = "Configuring Role Based Access Control and Password Policies In Depth " * 2
+    md = (f"# {long_ch}\n\nIntro text.\n\n## {long_sec}\n\nBody.\n\n"
+          f"# Second {long_ch}\n\nMore text.\n")
+    written = write_tree(md, doc_dir, "Doc")
+    assert len(written) >= 3
+    for p in written:
+        assert p.is_file()
+        assert len(str(p.resolve())) < 260

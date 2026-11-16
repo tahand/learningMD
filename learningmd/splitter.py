@@ -22,6 +22,10 @@ from .mdutils import (HEADING_RE, clean_heading_text, find_headings, relink,
                       sanitize_filename)
 
 
+MAX_PATH = 250   # stay safely under Windows' 260-char limit
+MIN_NAME = 12    # never shorten a name below this, even in very deep folders
+
+
 @dataclass
 class Section:
     title: str
@@ -112,18 +116,26 @@ def write_tree(md: str, doc_dir: Path, doc_title: str = "") -> list[Path]:
         title = "Introduction"
         written.append(_write(doc_dir / f"{0:0{width}d} - {title}.md", preamble))
 
+    # Windows paths are limited to 260 chars (MAX_PATH): budget the chapter
+    # folder + file name so <doc_dir>\NN - <chapter>\NN - <section>.md fits.
+    base = len(str(doc_dir.resolve())) + 1
     for n, ch in enumerate(chapters, 1):
-        ch_name = sanitize_filename(clean_heading_text(ch.title))
-        ch_dir = doc_dir / f"{n:0{width}d} - {ch_name}"
-        ch_dir.mkdir(parents=True, exist_ok=True)
         sections = list(ch.sections)
         sw = max(2, len(str(len(sections))))
+        overhead = base + (width + 3) + 1 + (sw + 3) + 3      # prefixes, seps, ".md"
+        avail = MAX_PATH - overhead
+        ch_name = sanitize_filename(clean_heading_text(ch.title),
+                                    max(MIN_NAME, min(80, avail // 2)))
+        ch_dir = doc_dir / f"{n:0{width}d} - {ch_name}"
+        ch_dir.mkdir(parents=True, exist_ok=True)
+        name_max = max(MIN_NAME, min(80, avail - len(ch_name)))
         if _has_text(ch.intro) or not sections:
-            written.append(_write(ch_dir / f"{0:0{sw}d} - {ch_name}.md", ch.intro))
+            intro_name = sanitize_filename(ch_name, name_max)
+            written.append(_write(ch_dir / f"{0:0{sw}d} - {intro_name}.md", ch.intro))
         else:
             # keep the chapter heading visible at the top of the first section
             sections[0] = Section(sections[0].title, ch.intro + [""] + sections[0].lines)
         for k, sec in enumerate(sections, 1):
-            sec_name = sanitize_filename(clean_heading_text(sec.title))
+            sec_name = sanitize_filename(clean_heading_text(sec.title), name_max)
             written.append(_write(ch_dir / f"{k:0{sw}d} - {sec_name}.md", sec.lines))
     return written
