@@ -19,6 +19,8 @@ if ($LASTEXITCODE) { throw "pip install failed" }
     --name LearningMD `
     --collect-all pypandoc `
     --collect-all pymupdf4llm `
+    --collect-all pymupdf `
+    --collect-all onnxruntime `
     --collect-all mobi `
     --distpath build\dist --workpath build\work --specpath build `
     launcher.py

@@ -157,11 +157,17 @@ def pdf_to_markdown(src: Path, tmp: Path, progress: Progress) -> tuple[str, list
     batch = 15
     for start in range(0, n, batch):
         progress(f"Reading PDF pages {start + 1}-{min(n, start + batch)} of {n}…")
-        chunks = pymupdf4llm.to_markdown(
-            doc, pages=list(range(start, min(n, start + batch))),
-            page_chunks=True, write_images=True, image_path=str(imgdir),
-            image_format="png", dpi=150, header=True, footer=True,
-            use_ocr=False, show_progress=False)
+        kwargs = dict(pages=list(range(start, min(n, start + batch))),
+                      page_chunks=True, write_images=True, image_path=str(imgdir),
+                      image_format="png", dpi=150, header=True, footer=True,
+                      use_ocr=False, show_progress=False)
+        try:
+            chunks = pymupdf4llm.to_markdown(doc, **kwargs)
+        except TypeError:
+            # Layout analysis (pymupdf.layout + onnxruntime) failed to load,
+            # leaving page.layout_information None; use the legacy parser.
+            pymupdf4llm.use_layout(False)
+            chunks = pymupdf4llm.to_markdown(doc, **kwargs)
         for i, ch in enumerate(chunks):
             pno = ch.get("metadata", {}).get("page_number") or (start + i + 1)
             text = ch.get("text", "")
