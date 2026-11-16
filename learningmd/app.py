@@ -19,7 +19,12 @@ from .mdutils import display_name, is_markdown
 from .widgets import DocumentPane, LibraryTree, Task
 
 APP_NAME = "LearningMD"
-DEFAULT_LIBRARY = Path.home() / "Documents" / "LearningMD Library"
+FROZEN = getattr(sys, "frozen", False)
+# The packaged exe keeps its library next to itself; a source run uses Documents.
+DEFAULT_LIBRARY = (Path(sys.executable).resolve().parent if FROZEN
+                   else Path.home() / "Documents" / "LearningMD Library")
+# Separate setting so the exe and a source run don't share a library choice.
+LIBRARY_KEY = "library_exe" if FROZEN else "library"
 
 WELCOME = """# Welcome to LearningMD
 
@@ -173,7 +178,7 @@ class MainWindow(QMainWindow):
         st = self.settings.value("split")
         if st:
             self.main_split.restoreState(st)
-        root = Path(self.settings.value("library", str(DEFAULT_LIBRARY)))
+        root = Path(self.settings.value(LIBRARY_KEY, str(DEFAULT_LIBRARY)))
         if not root.exists():
             root = DEFAULT_LIBRARY
         self.set_library(root)
@@ -191,10 +196,11 @@ class MainWindow(QMainWindow):
     # --------------------------------------------------------------- library
     def set_library(self, root: Path):
         root.mkdir(parents=True, exist_ok=True)
-        if not any(root.iterdir()):
+        exe = Path(sys.executable).name.lower() if FROZEN else None
+        if not any(p.name.lower() not in (exe, f"{exe}.old") for p in root.iterdir()):
             (root / "Welcome.md").write_text(WELCOME, encoding="utf-8")
         self.library = root
-        self.settings.setValue("library", str(root))
+        self.settings.setValue(LIBRARY_KEY, str(root))
         self.tree.set_root(root)
 
     def choose_library(self):

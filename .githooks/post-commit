@@ -1,0 +1,8 @@
+#!/bin/sh
+# Rebuild LearningMD.exe in the background after every commit.
+# Output goes to build/build.log.
+root="$(git rev-parse --show-toplevel)"
+mkdir -p "$root/build"
+( powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root/build_exe.ps1" \
+    > "$root/build/build.log" 2>&1 & )
+echo "post-commit: building LearningMD.exe in the background (log: build/build.log)"

@@ -58,6 +58,22 @@ python -m learningmd
 The library defaults to `Documents\LearningMD Library`. You can change it with
 **File → Open Library Folder…**.
 
+## Building the exe
+
+Every commit rebuilds `LearningMD.exe` in the background (a `post-commit`
+hook in `.githooks/`) and copies it to
+`%USERPROFILE%\OneDrive\Documents\learningMD`. The build log goes to
+`build/build.log`. The exe uses its own folder as the library, so Markdown
+files are kept alongside it.
+
+On a fresh clone, turn the hook on with:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+To build by hand: `powershell -ExecutionPolicy Bypass -File build_exe.ps1`.
+
 ## Tests
 
 ```bash
