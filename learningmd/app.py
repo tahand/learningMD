@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import traceback
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
@@ -25,6 +27,21 @@ DEFAULT_LIBRARY = (Path(sys.executable).resolve().parent if FROZEN
                    else Path.home() / "Documents" / "LearningMD Library")
 # Separate setting so the exe and a source run don't share a library choice.
 LIBRARY_KEY = "library_exe" if FROZEN else "library"
+# Failed imports are logged here with a full traceback (next to the exe).
+LOG_FILE = DEFAULT_LIBRARY / f"{APP_NAME}.log"
+
+
+def log_failure(context: str, detail: str) -> Path | None:
+    """Append a timestamped failure entry to LOG_FILE; returns it, or None
+    if the log could not be written."""
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(f"===== {stamp}  {context}\n{detail.rstrip()}\n\n")
+        return LOG_FILE
+    except OSError:
+        return None
 
 WELCOME = """# Welcome to LearningMD
 
@@ -479,13 +496,16 @@ class MainWindow(QMainWindow):
                     done.append(import_document(f, dest, lambda s: progress(prefix + s)))
                 except Exception as e:
                     errors.append(f"{f.name}: {e}")
+                    log_failure(f"Import failed: {f}", traceback.format_exc())
             return done, errors
 
         def finished(result):
             done, errors = result
             if errors:
+                where = (f"\n\nDetails were written to:\n{LOG_FILE}"
+                         if LOG_FILE.exists() else "")
                 QMessageBox.warning(self, "Import", "Some files could not be imported:\n\n"
-                                    + "\n\n".join(errors))
+                                    + "\n\n".join(errors) + where)
             if done:
                 first = exporters.collect_md_files(done[0])
                 self.tree.select_path(done[0])
@@ -550,7 +570,12 @@ class MainWindow(QMainWindow):
                 self.tasks.remove(task)
 
         task.succeeded.connect(lambda r: (cleanup(), on_done(r)))
-        task.failed.connect(lambda msg: (cleanup(), QMessageBox.critical(self, title, msg)))
+        def failed(msg: str):
+            cleanup()
+            logged = log_failure(f"{title} failed", msg)
+            QMessageBox.critical(self, title, msg + (f"\n\nLogged to:\n{logged}" if logged else ""))
+
+        task.failed.connect(failed)
         task.start()
 
     # ---------------------------------------------------------- context menu

@@ -66,6 +66,10 @@ hook in `.githooks/`) and copies it to
 `build/build.log`. The exe uses its own folder as the library, so Markdown
 files are kept alongside it.
 
+If an import (or export) fails, the full error is appended to
+`LearningMD.log` in the exe's folder (`Documents\LearningMD Library` when
+run from source).
+
 On a fresh clone, turn the hook on with:
 
 ```bash
