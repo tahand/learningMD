@@ -78,6 +78,27 @@ git config core.hooksPath .githooks
 
 To build by hand: `powershell -ExecutionPolicy Bypass -File build_exe.ps1`.
 
+## Boox / Android app
+
+`boox/` is a small companion app for Android e-readers (built for the Boox
+Nova Color) to read and edit the same Markdown files. It keeps its library in
+**Documents › LearningMD Library** on the device, so you can move notes between the
+PC and the device by copying files or folders over USB. Notes you create or
+change on the device show up in File Explorer straight away.
+
+- Browse folders. Tap to open, long-press to rename or delete. `_assets` is hidden.
+- Read formatted Markdown, with images, tables, code and footnotes. Use
+  **Prev / Next** to step through notes in reading order, page buttons
+  (volume keys work too), and **A− / A+** to change the text size.
+- Tap the **×** in the margin beside a paragraph or heading to delete it from
+  the file at once. **Undo** brings it back.
+- **Edit** shows the raw Markdown. The app saves when it is paused. If a newer
+  copy arrived from the PC while you were editing, it asks before overwriting.
+
+Build (needs Android Studio's SDK and JDK, no Gradle):
+`powershell -ExecutionPolicy Bypass -File boox\build_apk.ps1`, then copy
+`boox\build\LearningMD-Boox.apk` to the device and open it to install.
+
 ## Tests
 
 ```bash
