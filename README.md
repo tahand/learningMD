@@ -17,6 +17,13 @@ and work through.
 - **Reading and editing**: a clean reading view, plus an edit mode with a
   syntax-highlighted editor and live preview (`Ctrl+E`). Step through a
   document with `Alt+→` / `Alt+←`. Has a dark theme and zoom.
+- **Paste images**: in edit mode, paste (`Ctrl+V`) or drop a picture or image
+  file into the editor. It is saved to the document's `_assets` folder (created
+  beside the file if there isn't one) and linked at the cursor.
+- **Sentences** (`Ctrl+Shift+S`): shows the open file one sentence at a time.
+  **×** removes a sentence from the file (undo with `Ctrl+Z`, keep with
+  `Ctrl+S`). **+** adds it to `Master Notes.md` in the same folder, which is
+  created if needed. Headings, tables and code blocks are kept whole.
 - **Import**: PDF, DOCX, ODT, RTF, EPUB, MOBI/AZW3, FB2, HTML, TXT and MD
   (DOC works too if LibreOffice or Word is installed):
 
@@ -124,6 +131,7 @@ python -m pytest tests
 | `learningmd/widgets.py` | Library tree (drag/drop), editor, preview, worker thread |
 | `learningmd/importers.py` | PDF / pandoc / Kindle → Markdown + images |
 | `learningmd/splitter.py` | Splits Markdown into chapter folders and section files |
+| `learningmd/sentences.py` | Sentence view: splitting, removing, master notes |
 | `learningmd/exporters.py` | HTML and Word export |
 | `learningmd/fileops.py` | Create / move / rename / delete with link fixing |
 | `learningmd/render.py` | Markdown → HTML and the reading stylesheet |

@@ -5,7 +5,8 @@ import os
 import shutil
 from pathlib import Path
 
-from .mdutils import is_markdown, relink, sanitize_filename, unique_path
+from .mdutils import (ASSETS_DIR, is_markdown, relink, sanitize_filename,
+                      unique_path)
 
 
 def _is_within(path: Path, root: Path) -> bool:
@@ -14,6 +15,19 @@ def _is_within(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def assets_dir_for(note: Path, library: Path) -> Path:
+    """Folder for images added to note: the _assets folder of the document it
+    belongs to, or a new one beside the note. The library root's own _assets is
+    only used by notes directly in the root, so folders stay self-contained."""
+    folder, library = Path(note).parent, Path(library)
+    d = folder
+    while _is_within(d, library) and d.resolve() != library.resolve():
+        if (d / ASSETS_DIR).is_dir():
+            return d / ASSETS_DIR
+        d = d.parent
+    return folder / ASSETS_DIR
 
 
 def create_file(folder: Path, name: str, content: str | None = None) -> Path:

@@ -59,6 +59,10 @@ def md_to_fragment(md: str) -> str:
     return _md.render(md)
 
 
+def md_to_inline(md: str) -> str:
+    return _md.renderInline(md)
+
+
 def page(body: str, title: str = "", dark: bool = False, extra_head: str = "") -> str:
     return (f"<!DOCTYPE html><html><head><meta charset='utf-8'>"
             f"<meta name='viewport' content='width=device-width, initial-scale=1'>"

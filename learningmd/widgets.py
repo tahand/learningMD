@@ -6,17 +6,19 @@ import re
 import tempfile
 import traceback
 from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import (QDir, QModelIndex, QSortFilterProxyModel, Qt,
                             QThread, QTimer, QUrl, Signal)
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QSyntaxHighlighter,
-                           QTextCharFormat)
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QImage,
+                           QSyntaxHighlighter, QTextCharFormat)
 from PySide6.QtWidgets import (QAbstractItemView, QFileSystemModel,
                                QPlainTextEdit, QSplitter, QTextBrowser,
                                QTreeView, QVBoxLayout, QWidget)
 
 from .mdutils import ASSETS_DIR, is_markdown, natural_key
 from .render import md_to_fragment, page
+from .sentences import SCHEME
 
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
@@ -209,7 +211,33 @@ class MarkdownHighlighter(QSyntaxHighlighter):
                 self.setFormat(m.start(), m.end() - m.start(), f)
 
 
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg"}
+
+
+def _images_in(mime) -> list:
+    """Images in clipboard/drag data: image files as Paths, or one QImage."""
+    if mime.hasUrls():
+        paths = [Path(u.toLocalFile()) for u in mime.urls() if u.isLocalFile()]
+        if paths and len(paths) == len(mime.urls()) and all(
+                p.suffix.lower() in IMAGE_EXTS and p.is_file() for p in paths):
+            return paths
+    # Office apps add a picture of copied text; prefer the text then.
+    if mime.hasImage() and not mime.text().strip():
+        img = QImage(mime.imageData())
+        if not img.isNull():
+            return [img]
+    # A picture copied in a browser comes with its address as the only text.
+    if mime.hasImage() and mime.hasUrls():
+        img = QImage(mime.imageData())
+        if not img.isNull():
+            return [img]
+    return []
+
+
 class Editor(QPlainTextEdit):
+    # Set by the main window: stores a QImage or image file, returns its Markdown.
+    save_image: Callable[[object], str | None] | None = None
+
     def __init__(self, parent=None):
         super().__init__(parent)
         font = QFont("Cascadia Mono")
@@ -228,6 +256,19 @@ class Editor(QPlainTextEdit):
             return
         super().keyPressEvent(event)
 
+    def canInsertFromMimeData(self, source) -> bool:
+        return source.hasImage() or source.hasUrls() or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source):
+        images = _images_in(source) if self.save_image else []
+        if not images:
+            super().insertFromMimeData(source)
+            return
+        links = [md for md in map(self.save_image, images) if md]
+        if links:
+            self.textCursor().insertText("\n\n".join(links))
+            self.ensureCursorVisible()
+
 
 # -------------------------------------------------------------------- preview
 
@@ -245,6 +286,7 @@ if HAS_WEBENGINE:
 class Preview(QWidget):
     """Renders markdown. Uses Chromium (QtWebEngine) when available."""
     openMarkdown = Signal(Path)
+    unitAction = Signal(str)     # a sentence button: "remove/<token>/<index>"
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -269,15 +311,19 @@ class Preview(QWidget):
             self.view.anchorClicked.connect(self._link)
         lay.addWidget(self.view)
 
-    def set_markdown(self, md: str, base_dir: Path, keep_scroll: bool = False):
+    def set_markdown(self, md: str, base_dir: Path, keep_scroll: bool = False,
+                     body: str | None = None, extra_head: str = ""):
+        """Show md, or body (ready-made HTML) when given."""
         self.base_dir = Path(base_dir)
         base_url = QUrl.fromLocalFile(str(self.base_dir) + os.sep)
-        body = md_to_fragment(md)
+        if body is None:
+            body = md_to_fragment(md)
         if not HAS_WEBENGINE:
             self.view.document().setBaseUrl(base_url)
-            self.view.setHtml(page(body, dark=self.dark))
+            self.view.setHtml(page(body, dark=self.dark, extra_head=extra_head))
             return
-        html_text = page(body, dark=self.dark, extra_head=f"<base href='{base_url.toString()}'>")
+        html_text = page(body, dark=self.dark,
+                         extra_head=f"<base href='{base_url.toString()}'>{extra_head}")
 
         def load(scroll):
             self._pending_scroll = scroll if keep_scroll else None
@@ -312,6 +358,9 @@ class Preview(QWidget):
         self._pending_scroll = None
 
     def _link(self, url: QUrl):
+        if url.scheme() == SCHEME:
+            self.unitAction.emit(url.path())
+            return
         if url.isLocalFile() or url.scheme() in ("", "file"):
             local = Path(url.toLocalFile()) if url.toLocalFile() else None
             frag = url.fragment()

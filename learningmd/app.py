@@ -1,6 +1,8 @@
 """LearningMD main window."""
 from __future__ import annotations
 
+import secrets
+import shutil
 import subprocess
 import sys
 import traceback
@@ -9,15 +11,16 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon,
-                           QKeySequence, QPalette)
+                           QKeySequence, QPalette, QTextCursor)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog,
                                QLabel, QMainWindow, QMenu, QMessageBox,
                                QProgressDialog, QSplitter, QStyle, QToolBar,
                                QToolButton)
 
-from . import exporters, fileops
+from . import exporters, fileops, sentences
 from .importers import FILE_DIALOG_FILTER, import_document, is_supported
-from .mdutils import display_name, is_markdown
+from .mdutils import (display_name, encode_target, is_markdown, relpath_posix,
+                      sanitize_filename, unique_path)
 from .widgets import DocumentPane, LibraryTree, Task
 
 APP_NAME = "LearningMD"
@@ -58,6 +61,10 @@ Markdown file on disk.
 - **Move** files and folders by dragging them in the tree – image links are
   updated automatically.
 - **Edit** a file with `Ctrl+E` (toggle reading / editing) and save with `Ctrl+S`.
+- **Paste images** (`Ctrl+V`) while editing: the picture is saved to the
+  `_assets` folder and linked for you.
+- **Sentences** (`Ctrl+Shift+S`) shows the file one sentence at a time. Use
+  **×** to remove a sentence and **+** to add it to the folder's *Master Notes*.
 - **Read through** a document with `Alt+→` / `Alt+←` (next / previous file).
 - **Export** by right-clicking a file or folder → *Export* (HTML or Word).
 """
@@ -101,6 +108,10 @@ class MainWindow(QMainWindow):
         self.tree.customContextMenuRequested.connect(self.context_menu)
         self.pane.editor.textChanged.connect(self._on_text_changed)
         self.pane.preview.openMarkdown.connect(self.open_file)
+        self.pane.preview.unitAction.connect(self._on_unit_action)
+        self.pane.editor.save_image = self._save_image
+        # sentence view: the text and units the visible buttons refer to
+        self._units: tuple[str, str, list[sentences.Unit]] = ("", "", [])
 
         self._build_actions()
         self._restore()
@@ -134,6 +145,14 @@ class MainWindow(QMainWindow):
         self.a_edit = self._act("Edit Mode", self.toggle_edit, "Ctrl+E", S.SP_FileDialogDetailedView,
                                 checkable=True, tip="Toggle reading / editing (Ctrl+E)")
         self.a_source = self._act("Source Only", lambda: self.set_mode("source"), "Ctrl+Shift+E")
+        self.a_sentences = self._act(
+            "Sentences", self.toggle_sentences, "Ctrl+Shift+S", S.SP_FileDialogListView,
+            checkable=True, tip="Split into sentences to remove (×) or add to Master Notes (+)"
+                                " (Ctrl+Shift+S)")
+        self.a_undo = self._act("Undo", self.pane.editor.undo, "Ctrl+Z", S.SP_ArrowLeft,
+                                tip="Undo the last change to this file (Ctrl+Z)")
+        self.a_undo.setEnabled(False)
+        self.pane.editor.undoAvailable.connect(self.a_undo.setEnabled)
         self.a_prev = self._act("Previous", lambda: self.step(-1), "Alt+Left", S.SP_ArrowBack,
                                 tip="Previous file (Alt+Left)")
         self.a_next = self._act("Next", lambda: self.step(1), "Alt+Right", S.SP_ArrowForward,
@@ -152,7 +171,7 @@ class MainWindow(QMainWindow):
             self.tree.addAction(a)
 
         m = self.menuBar().addMenu("&File")
-        for a in (self.a_new_file, self.a_new_folder, self.a_import, None, self.a_save, None,
+        for a in (self.a_new_file, self.a_new_folder, self.a_import, None, self.a_save, self.a_undo, None,
                   self.a_library, self.a_refresh, None):
             m.addSeparator() if a is None else m.addAction(a)
         exp = m.addMenu("Export Current File")
@@ -162,7 +181,7 @@ class MainWindow(QMainWindow):
         m.addAction("Exit", self.close, QKeySequence.Quit)
 
         v = self.menuBar().addMenu("&View")
-        for a in (self.a_edit, self.a_source, None, self.a_prev, self.a_next, None, self.a_dark,
+        for a in (self.a_edit, self.a_source, self.a_sentences, None, self.a_prev, self.a_next, None, self.a_dark,
                   self.a_zoom_in, self.a_zoom_out, self.a_zoom_reset, None, self.a_all_files):
             v.addSeparator() if a is None else v.addAction(a)
 
@@ -174,7 +193,7 @@ class MainWindow(QMainWindow):
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         tb.setMovable(False)
         for a in (self.a_new_file, self.a_new_folder, self.a_import, None, self.a_save,
-                  self.a_edit, None, self.a_prev, self.a_next):
+                  self.a_edit, self.a_sentences, self.a_undo, None, self.a_prev, self.a_next):
             tb.addSeparator() if a is None else tb.addAction(a)
         tb.addSeparator()
         exp_btn = QToolButton(self)
@@ -271,8 +290,9 @@ class MainWindow(QMainWindow):
         ed.setPlainText(text)
         ed.blockSignals(False)
         ed.document().setModified(False)
+        self.a_undo.setEnabled(False)        # (signals were blocked above)
         self.dirty = False
-        self.pane.preview.set_markdown(text, path.parent)
+        self._render()
         self.settings.setValue("last_file", str(path))
         self._update_title()
 
@@ -283,6 +303,7 @@ class MainWindow(QMainWindow):
         ed.blockSignals(True)
         ed.clear()
         ed.blockSignals(False)
+        self.a_undo.setEnabled(False)
         self.pane.preview.clear()
         self._update_title()
 
@@ -320,8 +341,23 @@ class MainWindow(QMainWindow):
 
     def _refresh_preview(self):
         if self.current and self.pane.preview.isVisible():
-            self.pane.preview.set_markdown(self.pane.editor.toPlainText(), self.current.parent,
-                                           keep_scroll=True)
+            self._render(keep_scroll=True)
+
+    def _render(self, keep_scroll: bool = False):
+        """Show the open file in the preview, as a document or as sentences."""
+        text, folder = self.pane.editor.toPlainText(), self.current.parent
+        if not self.a_sentences.isChecked():
+            self.pane.preview.set_markdown(text, folder, keep_scroll)
+            return
+        units = sentences.split_units(text)
+        token = secrets.token_hex(8)
+        self._units = (token, text, units)
+        try:
+            master = sentences.read_master(self.current)
+        except OSError:
+            master = ""
+        body = sentences.units_html(units, token, master, not sentences.is_master(self.current))
+        self.pane.preview.set_markdown(text, folder, keep_scroll, body, sentences.CSS)
 
     def _update_title(self):
         if self.current:
@@ -346,14 +382,19 @@ class MainWindow(QMainWindow):
     def toggle_edit(self):
         self.set_mode("read" if self.pane.mode != "read" else "edit")
 
+    def toggle_sentences(self):
+        if self.a_sentences.isChecked() and self.pane.mode == "source":
+            self.set_mode("edit")            # the preview has to be visible
+        elif self.current:
+            self._render()
+
     def toggle_dark(self):
         dark = self.a_dark.isChecked()
         self.settings.setValue("dark", "true" if dark else "false")
         apply_palette(QApplication.instance(), dark)
         self.pane.preview.dark = dark
         if self.current:
-            self.pane.preview.set_markdown(self.pane.editor.toPlainText(), self.current.parent,
-                                           keep_scroll=True)
+            self._render(keep_scroll=True)
         else:
             self.pane.preview.clear()
 
@@ -384,6 +425,70 @@ class MainWindow(QMainWindow):
             self.tree.select_path(files[i])
         else:
             self.statusBar().showMessage("End of document" if delta > 0 else "Start of document", 2000)
+
+    # ------------------------------------------------------------- sentences
+    def _on_unit_action(self, link: str):
+        """A × or + button in the sentence view was clicked."""
+        token, text, units = self._units
+        action, _, rest = link.partition("/")
+        got, _, index = rest.partition("/")
+        if not self.current or got != token or not index.isdigit() or int(index) >= len(units):
+            return
+        if self.pane.editor.toPlainText() != text:    # edited since it was drawn
+            self._render(keep_scroll=True)
+            return
+        unit = units[int(index)]
+        if action == "remove":
+            self._replace_range(text, unit.start, unit.end, unit.spacer)
+            self.statusBar().showMessage("Removed. Ctrl+Z to undo, Ctrl+S to save", 4000)
+        elif action == "add" and not sentences.is_master(self.current):
+            try:
+                added = sentences.add_to_master(self.current, unit.md)
+            except OSError as e:
+                QMessageBox.warning(self, APP_NAME, f"Could not update the master notes:\n{e}")
+                return
+            self.statusBar().showMessage(
+                f"Added to {sentences.MASTER_NAME}" if added
+                else f"Already in {sentences.MASTER_NAME}", 4000)
+        else:
+            return
+        self._live_timer.stop()
+        self._render(keep_scroll=True)
+
+    def _replace_range(self, text: str, start: int, end: int, new: str):
+        """Edit through the editor so the change can be undone and saved."""
+        def qpos(i: int) -> int:             # Qt counts UTF-16 units
+            return len(text[:i].encode("utf-16-le", "surrogatepass")) // 2
+
+        cur = QTextCursor(self.pane.editor.document())
+        cur.setPosition(qpos(start))
+        cur.setPosition(qpos(end), QTextCursor.KeepAnchor)
+        cur.insertText(new)
+
+    def _save_image(self, image) -> str | None:
+        """Store a pasted QImage or image file in _assets; returns its link."""
+        if not self.current:
+            self.statusBar().showMessage("Open a file before pasting an image", 4000)
+            return None
+        folder = fileops.assets_dir_for(self.current, self.library)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if isinstance(image, Path):
+                alt = sanitize_filename(image.stem)
+                target = unique_path(folder / (alt + image.suffix.lower()))
+                shutil.copyfile(image, target)
+            else:
+                alt = "Image"
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                target = unique_path(folder / f"pasted_{stamp}.png")
+                if not image.save(str(target), "PNG"):
+                    raise OSError(f"Could not write {target}")
+        except OSError as e:
+            QMessageBox.warning(self, APP_NAME, f"Could not save the image:\n{e}")
+            return None
+        self.statusBar().showMessage(f"Image saved to {target}", 4000)
+        alt = alt.replace("[", "(").replace("]", ")")
+        return f"![{alt}]({encode_target(relpath_posix(target, self.current.parent))})"
 
     # ---------------------------------------------------------- file actions
     def new_file(self, folder: Path):
